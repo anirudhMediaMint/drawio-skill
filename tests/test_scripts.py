@@ -349,6 +349,18 @@ class TestValidateGeometry(unittest.TestCase):
         self.assertTrue(h([(0, 50), (100, 50)], (40, 40, 20, 20)))   # cuts through
         self.assertFalse(h([(0, 0), (100, 0)], (40, 40, 20, 20)))    # clear of box
 
+    def test_route_hits_rect_spanning_border_to_border(self):
+        # A segment starting ON one border and ending ON the opposite one runs
+        # straight through the shape, yet neither endpoint is strictly inside
+        # and merely touching a border is not a *proper* crossing -- so the
+        # interior and crossing tests both miss it on their own.
+        h = self.m.route_hits_rect
+        box = (340, 160, 220, 30)
+        self.assertTrue(h([(560, 175), (340, 175)], box))   # left <-> right
+        self.assertTrue(h([(400, 190), (400, 160)], box))   # top <-> bottom
+        # Running along a border is still not a hit -- that is the corridor.
+        self.assertFalse(h([(300, 160), (600, 160)], box))
+
     def test_abs_rect_resolves_container_offset(self):
         ids = self._ids(
             '<root>'

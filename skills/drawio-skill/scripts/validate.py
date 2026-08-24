@@ -217,12 +217,30 @@ def _point_in_rect(p, box, eps=1e-6):
 
 
 def route_hits_rect(points, box):
-    """True if a polyline enters a rectangle's interior or crosses a border."""
+    """True if a polyline enters a rectangle's interior or crosses a border.
+
+    Three tests, because no two of them are sufficient alone:
+
+    * an endpoint strictly inside the box;
+    * a *proper* crossing of one of the borders;
+    * the **midpoint** of a segment strictly inside the box.
+
+    The midpoint test catches the boundary-to-boundary span — a segment that
+    starts exactly on one border and ends exactly on the opposite one runs the
+    full width of the shape, yet neither endpoint is strictly inside and each
+    border is only touched, never properly crossed. Both other tests miss it.
+    That geometry is not exotic: routers put waypoints on shape boundaries, so
+    it is the common case, not a corner case. The midpoint of such a span is
+    always strictly interior, and a midpoint inside the box always implies a
+    real intersection, so this can only add true positives.
+    """
     x, y, w, h = box
     corners = [(x, y), (x + w, y), (x + w, y + h), (x, y + h)]
     borders = list(zip(corners, corners[1:] + corners[:1]))
     for a, b in zip(points, points[1:]):
         if _point_in_rect(a, box) or _point_in_rect(b, box):
+            return True
+        if _point_in_rect(((a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0), box):
             return True
         if any(segments_cross(a, b, c, d) for c, d in borders):
             return True
