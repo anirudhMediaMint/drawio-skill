@@ -33,6 +33,15 @@ semantic-ish versioning (the `version:` field in `skills/drawio-skill/SKILL.md`)
   `edges X and Y overlap` warning. Edges merely meeting at a shared node are
   still not flagged, keeping the false-positive-free contract. The module
   docstring, which claimed the crossing check already covered this, is corrected.
+- **`validate.py` missed edges spanning a shape border-to-border.**
+  `route_hits_rect` tested only for an endpoint strictly inside the box or a
+  *proper* border crossing. A segment starting exactly on one border and ending
+  on the opposite one satisfies neither — no endpoint is strictly inside, and
+  each border is touched rather than crossed — so an edge running the full width
+  of a shape was reported clean. Once a router is involved this is the common
+  case, not a corner case, because waypoints land on shape boundaries by
+  construction. Adds a midpoint-interior test, which can only add true
+  positives; running *along* a border is still not a hit.
 - **`validate.py` mis-evaluated waypoints inside containers.** `edge_route`
   resolved endpoints to absolute coordinates but consumed waypoints verbatim,
   mixing two coordinate systems. draw.io stores waypoints in the parent cell's
