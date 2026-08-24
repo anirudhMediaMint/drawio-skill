@@ -437,6 +437,61 @@ class TestValidateGeometry(unittest.TestCase):
         self.assertNotIn("routes through", r.stdout)
         self.assertEqual(r.returncode, 0)
 
+    # --- collinear overlap ("stacked edges") ---
+
+    def test_segments_overlap_collinear(self):
+        o = self.m.segments_overlap
+        # Exactly the defect: two segments lying on top of each other.
+        self.assertTrue(o((0, 0), (100, 0), (25, 0), (75, 0)))
+        # Collinear but disjoint -> not an overlap.
+        self.assertFalse(o((0, 0), (10, 0), (20, 0), (30, 0)))
+        # Collinear, meeting at a single point -> a touch, not an overlap.
+        self.assertFalse(o((0, 0), (10, 0), (10, 0), (20, 0)))
+        # Parallel but offset -> never collinear.
+        self.assertFalse(o((0, 0), (10, 0), (0, 5), (10, 5)))
+        # A transversal X is a crossing, not an overlap.
+        self.assertFalse(o((0, 0), (10, 10), (0, 10), (10, 0)))
+
+    def test_routes_overlap_polyline(self):
+        r = self.m.routes_overlap
+        self.assertTrue(r([(0, 0), (100, 0)], [(25, 0), (75, 0)]))
+        self.assertFalse(r([(0, 0), (100, 0)], [(0, 50), (100, 50)]))
+
+    # Two edges between the same pair of nodes, both routed along y=100 --
+    # they render as a single line. This is the "Stacked edges" defect.
+    STACKED = ('<mxfile><diagram name="P1"><mxGraphModel><root>'
+               '<mxCell id="0"/><mxCell id="1" parent="0"/>'
+               '<mxCell id="n1" vertex="1" parent="1"><mxGeometry x="80" y="80" width="40" height="40" as="geometry"/></mxCell>'
+               '<mxCell id="n2" vertex="1" parent="1"><mxGeometry x="480" y="80" width="40" height="40" as="geometry"/></mxCell>'
+               '<mxCell id="e1" edge="1" parent="1" source="n1" target="n2"><mxGeometry relative="1" as="geometry">'
+               '<Array as="points"><mxPoint x="300" y="100"/></Array></mxGeometry></mxCell>'
+               '<mxCell id="e2" edge="1" parent="1" source="n1" target="n2"><mxGeometry relative="1" as="geometry">'
+               '<Array as="points"><mxPoint x="300" y="100"/></Array></mxGeometry></mxCell>'
+               '</root></mxGraphModel></diagram></mxfile>')
+
+    # Two edges leaving a shared node at right angles -- they touch at one
+    # point and must NOT be reported (the false-positive-free contract).
+    TOUCH = ('<mxfile><diagram name="P1"><mxGraphModel><root>'
+             '<mxCell id="0"/><mxCell id="1" parent="0"/>'
+             '<mxCell id="n1" vertex="1" parent="1"><mxGeometry x="80" y="80" width="40" height="40" as="geometry"/></mxCell>'
+             '<mxCell id="n2" vertex="1" parent="1"><mxGeometry x="480" y="80" width="40" height="40" as="geometry"/></mxCell>'
+             '<mxCell id="n3" vertex="1" parent="1"><mxGeometry x="80" y="480" width="40" height="40" as="geometry"/></mxCell>'
+             '<mxCell id="e1" edge="1" parent="1" source="n1" target="n2"><mxGeometry relative="1" as="geometry">'
+             '<Array as="points"><mxPoint x="300" y="100"/></Array></mxGeometry></mxCell>'
+             '<mxCell id="e2" edge="1" parent="1" source="n1" target="n3"><mxGeometry relative="1" as="geometry">'
+             '<Array as="points"><mxPoint x="100" y="300"/></Array></mxGeometry></mxCell>'
+             '</root></mxGraphModel></diagram></mxfile>')
+
+    def test_stacked_edges_warn(self):
+        r = self._check(self.STACKED)
+        self.assertIn("edges 'e1' and 'e2' overlap", r.stdout)
+        self.assertEqual(r.returncode, 0)            # warning, not error
+
+    def test_shared_node_touch_not_overlap(self):
+        r = self._check(self.TOUCH)
+        self.assertNotIn("overlap", r.stdout)
+        self.assertEqual(r.returncode, 0)
+
 
 class TestImportersCli(unittest.TestCase):
     @staticmethod

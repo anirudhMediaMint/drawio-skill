@@ -10,9 +10,13 @@ before the visual review step.
   python3 validate.py diagram.drawio
 
 Edge routing checks (warnings): an edge segment crossing a non-incident leaf
-vertex ("routes through vertex"), and two edges crossing each other ("edges X
-and Y cross") — the two defects the SKILL.md step-5 self-check looks for
-("Edge-shape overlap", "Stacked edges"), but caught here deterministically.
+vertex ("routes through vertex"), two edges crossing each other transversally
+("edges X and Y cross"), and two edges lying collinearly on top of one another
+("edges X and Y overlap"). Together these are the defects the SKILL.md step-5
+self-check looks for ("Edge-shape overlap", "Stacked edges"), caught here
+deterministically. Crossing and overlap are distinct: ``segments_cross``
+returns False for collinear segments by design, so stacking needs its own
+predicate — reporting only crossings would leave stacked edges invisible.
 
 Routing is only knowable from the XML when an edge carries explicit waypoints
 (``<Array as="points">``) — exactly the hand-routed case the SKILL.md tells
@@ -209,6 +213,38 @@ def routes_cross(pa, pb):
     return False
 
 
+def segments_overlap(p1, p2, p3, p4, eps=1e-9):
+    """True if segments p1p2 and p3p4 are collinear and share positive length.
+
+    This is the "stacked edges" defect: two lines drawn on top of each other,
+    which render as one. ``segments_cross`` deliberately excludes collinearity,
+    so without this predicate stacking is invisible to the linter.
+
+    A single shared point (two edges meeting end-to-end, or at a common node)
+    is a touch, not an overlap, and returns False — the same false-positive-free
+    contract ``segments_cross`` keeps.
+    """
+    if (p1 == p2) or (p3 == p4):
+        return False                      # degenerate: no direction to compare
+    if _orient(p1, p2, p3) != 0 or _orient(p1, p2, p4) != 0:
+        return False                      # not collinear
+    # Collinear: compare extents along whichever axis the segments actually run.
+    if abs(p2[0] - p1[0]) >= abs(p2[1] - p1[1]):
+        (a0, a1), (b0, b1) = sorted((p1[0], p2[0])), sorted((p3[0], p4[0]))
+    else:
+        (a0, a1), (b0, b1) = sorted((p1[1], p2[1])), sorted((p3[1], p4[1]))
+    return min(a1, b1) - max(a0, b0) > eps
+
+
+def routes_overlap(pa, pb):
+    """True if any segment of polyline pa collinearly overlaps any of pb."""
+    for a1, a2 in zip(pa, pa[1:]):
+        for b1, b2 in zip(pb, pb[1:]):
+            if segments_overlap(a1, a2, b1, b2):
+                return True
+    return False
+
+
 def geometry_warnings(cells, ids, parents):
     """Edge-through-vertex and edge-crossing warnings for waypointed edges."""
     warns = []
@@ -235,6 +271,8 @@ def geometry_warnings(cells, ids, parents):
             (ia, pa, _), (ib, pb, _) = routed[i], routed[j]
             if routes_cross(pa, pb):
                 warns.append(f"edges {ia!r} and {ib!r} cross")
+            if routes_overlap(pa, pb):
+                warns.append(f"edges {ia!r} and {ib!r} overlap")
     return warns
 
 
