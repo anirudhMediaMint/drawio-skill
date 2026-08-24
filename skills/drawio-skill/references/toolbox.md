@@ -25,6 +25,7 @@ exports it:
 | a SQL schema | an ER diagram | `sqlerd` |
 | an OpenAPI / Swagger spec | an API diagram (by method) | `openapiimports` |
 | CI workflows (GH Actions / GitLab) | the pipeline as a DAG | `ciimports` |
+| a diagram whose arrows cross shapes or stack | edges routed cleanly around them | `edgeroute` (**runs by default in step 3**) |
 | a diagram + a metrics file | it coloured by the data | `heatmap` |
 | a sequence of interactions | a UML sequence diagram | `seqlayout` |
 | a system at 3 zoom levels | a C4 model with drill-down | `c4` |
@@ -102,6 +103,7 @@ The skill runs both directions — these turn a `.drawio` back into something el
 
 - **`relabel.py`** — swap every label via a JSON map, layout untouched — `--extract` dumps an identity map of all labels (vertices, edges, UserObjects, page names), translate the values, `--map` applies them. Built for bilingual (EN/CN) variants of one diagram.
 - **`restyle.py`** — apply a style preset (user or built-in, e.g. `dark`) to an existing `.drawio`: palette remap by hue, font, dark-theme extras, page background. Layout, shapes, and edge routing stay put.
+- **`edgeroute.py`** — route edges *around* shapes instead of through them, and off each other's corridors: A* over a lattice derived from the shapes, emitted as axis-aligned waypoints. Runs by default at workflow step 3, before `validate.py`. Reverts unless it strictly reduces defects, so it is a no-op rather than a regression on a diagram it cannot improve. Supersedes `edgeports.py` in the default flow — do not run both. See `references/edge-routing.md`.
 - **`validate.py`** — deterministic structural lint (dangling edges, dup/reserved ids, overlaps; `--score` for layout readability). Run before exporting.
 - **`repair_png.py`** — fix draw.io's truncated IEND chunk after every `-e` PNG export (issue #8).
 - **`encode_drawio_url.py`** — encode a `.drawio` into a diagrams.net browser URL when the CLI is unavailable (`--edit` for an editable editor URL).

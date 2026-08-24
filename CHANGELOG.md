@@ -4,6 +4,65 @@ All notable changes to **drawio-skill** are documented here. The format is based
 on [Keep a Changelog](https://keepachangelog.com/), and the project follows
 semantic-ish versioning (the `version:` field in `skills/drawio-skill/SKILL.md`).
 
+## [2.2.0] — 2026-08-24
+### Added
+- **`scripts/edgeroute.py`** — the obstacle-avoiding edge router, completing the
+  work `edgeports.py` started in 2.1.0. Routes each edge with A* over a Hanan
+  lattice built from the inflated shape boundaries plus port positions, paying a
+  turn penalty (few-bend, readable routes) and a congestion penalty (the thing
+  that stops two edges rendering as one line), and emits axis-aligned
+  `<Array as="points">` waypoints in the edge's parent coordinate system.
+  Because the lattice comes from the drawing rather than a fixed grid, there is
+  no resolution constant to tune per diagram.
+
+  It now runs **by default at workflow step 3**, before `validate.py`. That is
+  safe because the pass verifies itself: it measures defects on the routed
+  result and on a straight-line model of the same edges, and reverts every
+  waypoint *and* port pin unless the count strictly drops. On a diagram it
+  cannot improve it is a no-op, never a regression. Edges carrying hand-placed
+  waypoints are excluded from routing and from port assignment, so tuned
+  geometry survives. Per-edge search caps and lattice coarsening bound the work.
+  Do **not** run `edgeports.py` alongside it — `edgeroute.py` assigns ports
+  internally over just the edges it routes. See `references/edge-routing.md`.
+
+  `--reroute` opts into re-routing edges that already carry waypoints. By
+  default they are skipped, which is what protects hand-tuned geometry — but
+  `autolayout.py` waypoints exactly the edges Graphviz bends, so after a
+  generator that default would skip the ones most likely to be crossing
+  something. SKILL.md step 3 passes the flag; drop it on a diagram a human has
+  adjusted.
+
+  `--margin` governs corridor *placement* (lattice lines sit that far outside
+  each shape). The blocking test inflates only slightly, enough to stop a route
+  running flush along a border: inflating it by the full margin swallows the
+  margin-offset corridors themselves and dense diagrams stop routing at all.
+
+### Fixed
+- **`validate.py` now detects stacked edges.** `segments_cross` returns False
+  for collinear segments by design, so two edges drawn on top of each other —
+  the "Stacked edges" defect the step-5 self-check lists — were invisible to the
+  linter. Adds `segments_overlap` / `routes_overlap` and a new
+  `edges X and Y overlap` warning. Edges merely meeting at a shared node are
+  still not flagged, keeping the false-positive-free contract. The module
+  docstring, which claimed the crossing check already covered this, is corrected.
+- **`validate.py` missed edges spanning a shape border-to-border.**
+  `route_hits_rect` tested only for an endpoint strictly inside the box or a
+  *proper* border crossing. A segment starting exactly on one border and ending
+  on the opposite one satisfies neither — no endpoint is strictly inside, and
+  each border is touched rather than crossed — so an edge running the full width
+  of a shape was reported clean. Once a router is involved this is the common
+  case, not a corner case, because waypoints land on shape boundaries by
+  construction. Adds a midpoint-interior test, which can only add true
+  positives; running *along* a border is still not a hit.
+- **`validate.py` mis-evaluated waypoints inside containers.** `edge_route`
+  resolved endpoints to absolute coordinates but consumed waypoints verbatim,
+  mixing two coordinate systems. draw.io stores waypoints in the parent cell's
+  space and parents an edge to the nearest common ancestor of its endpoints — so
+  every hand-waypointed edge between two nodes in the same swimlane was checked
+  against a displaced path, and could be cleared while actually crossing a shape
+  (or flagged while clean). Adds `parent_offset`, walking the same parent chain
+  `abs_rect` walks.
+
 ## [2.1.1] — 2026-08-23
 ### Fixed
 - **Embed images in SVG exports** (`--embed-svg-images` in `scripts/svgflow.py`,

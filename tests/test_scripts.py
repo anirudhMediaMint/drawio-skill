@@ -349,6 +349,18 @@ class TestValidateGeometry(unittest.TestCase):
         self.assertTrue(h([(0, 50), (100, 50)], (40, 40, 20, 20)))   # cuts through
         self.assertFalse(h([(0, 0), (100, 0)], (40, 40, 20, 20)))    # clear of box
 
+    def test_route_hits_rect_spanning_border_to_border(self):
+        # A segment starting ON one border and ending ON the opposite one runs
+        # straight through the shape, yet neither endpoint is strictly inside
+        # and merely touching a border is not a *proper* crossing -- so the
+        # interior and crossing tests both miss it on their own.
+        h = self.m.route_hits_rect
+        box = (340, 160, 220, 30)
+        self.assertTrue(h([(560, 175), (340, 175)], box))   # left <-> right
+        self.assertTrue(h([(400, 190), (400, 160)], box))   # top <-> bottom
+        # Running along a border is still not a hit -- that is the corridor.
+        self.assertFalse(h([(300, 160), (600, 160)], box))
+
     def test_abs_rect_resolves_container_offset(self):
         ids = self._ids(
             '<root>'
@@ -436,6 +448,99 @@ class TestValidateGeometry(unittest.TestCase):
         r = self._check(self.AUTOROUTE)
         self.assertNotIn("routes through", r.stdout)
         self.assertEqual(r.returncode, 0)
+
+    # --- collinear overlap ("stacked edges") ---
+
+    def test_segments_overlap_collinear(self):
+        o = self.m.segments_overlap
+        # Exactly the defect: two segments lying on top of each other.
+        self.assertTrue(o((0, 0), (100, 0), (25, 0), (75, 0)))
+        # Collinear but disjoint -> not an overlap.
+        self.assertFalse(o((0, 0), (10, 0), (20, 0), (30, 0)))
+        # Collinear, meeting at a single point -> a touch, not an overlap.
+        self.assertFalse(o((0, 0), (10, 0), (10, 0), (20, 0)))
+        # Parallel but offset -> never collinear.
+        self.assertFalse(o((0, 0), (10, 0), (0, 5), (10, 5)))
+        # A transversal X is a crossing, not an overlap.
+        self.assertFalse(o((0, 0), (10, 10), (0, 10), (10, 0)))
+
+    def test_routes_overlap_polyline(self):
+        r = self.m.routes_overlap
+        self.assertTrue(r([(0, 0), (100, 0)], [(25, 0), (75, 0)]))
+        self.assertFalse(r([(0, 0), (100, 0)], [(0, 50), (100, 50)]))
+
+    # Two edges between the same pair of nodes, both routed along y=100 --
+    # they render as a single line. This is the "Stacked edges" defect.
+    STACKED = ('<mxfile><diagram name="P1"><mxGraphModel><root>'
+               '<mxCell id="0"/><mxCell id="1" parent="0"/>'
+               '<mxCell id="n1" vertex="1" parent="1"><mxGeometry x="80" y="80" width="40" height="40" as="geometry"/></mxCell>'
+               '<mxCell id="n2" vertex="1" parent="1"><mxGeometry x="480" y="80" width="40" height="40" as="geometry"/></mxCell>'
+               '<mxCell id="e1" edge="1" parent="1" source="n1" target="n2"><mxGeometry relative="1" as="geometry">'
+               '<Array as="points"><mxPoint x="300" y="100"/></Array></mxGeometry></mxCell>'
+               '<mxCell id="e2" edge="1" parent="1" source="n1" target="n2"><mxGeometry relative="1" as="geometry">'
+               '<Array as="points"><mxPoint x="300" y="100"/></Array></mxGeometry></mxCell>'
+               '</root></mxGraphModel></diagram></mxfile>')
+
+    # Two edges leaving a shared node at right angles -- they touch at one
+    # point and must NOT be reported (the false-positive-free contract).
+    TOUCH = ('<mxfile><diagram name="P1"><mxGraphModel><root>'
+             '<mxCell id="0"/><mxCell id="1" parent="0"/>'
+             '<mxCell id="n1" vertex="1" parent="1"><mxGeometry x="80" y="80" width="40" height="40" as="geometry"/></mxCell>'
+             '<mxCell id="n2" vertex="1" parent="1"><mxGeometry x="480" y="80" width="40" height="40" as="geometry"/></mxCell>'
+             '<mxCell id="n3" vertex="1" parent="1"><mxGeometry x="80" y="480" width="40" height="40" as="geometry"/></mxCell>'
+             '<mxCell id="e1" edge="1" parent="1" source="n1" target="n2"><mxGeometry relative="1" as="geometry">'
+             '<Array as="points"><mxPoint x="300" y="100"/></Array></mxGeometry></mxCell>'
+             '<mxCell id="e2" edge="1" parent="1" source="n1" target="n3"><mxGeometry relative="1" as="geometry">'
+             '<Array as="points"><mxPoint x="100" y="300"/></Array></mxGeometry></mxCell>'
+             '</root></mxGraphModel></diagram></mxfile>')
+
+    def test_stacked_edges_warn(self):
+        r = self._check(self.STACKED)
+        self.assertIn("edges 'e1' and 'e2' overlap", r.stdout)
+        self.assertEqual(r.returncode, 0)            # warning, not error
+
+    def test_shared_node_touch_not_overlap(self):
+        r = self._check(self.TOUCH)
+        self.assertNotIn("overlap", r.stdout)
+        self.assertEqual(r.returncode, 0)
+
+    # --- waypoint parent-offset resolution ---
+
+    def test_edge_route_resolves_parent_offset(self):
+        # draw.io stores waypoints in the PARENT's coordinate system. An edge
+        # parented to a lane at (100,100) with waypoint (100,80) is really at
+        # absolute (200,180); mixing it with absolute endpoints evaluates a
+        # displaced path.
+        ids = self._ids(
+            '<root>'
+            '<mxCell id="lane" vertex="1" parent="1">'
+            '<mxGeometry x="100" y="100" width="400" height="300" as="geometry"/></mxCell>'
+            '<mxCell id="n1" vertex="1" parent="lane">'
+            '<mxGeometry x="0" y="0" width="40" height="40" as="geometry"/></mxCell>'
+            '<mxCell id="n2" vertex="1" parent="lane">'
+            '<mxGeometry x="200" y="200" width="40" height="40" as="geometry"/></mxCell>'
+            '<mxCell id="e" edge="1" parent="lane" source="n1" target="n2">'
+            '<mxGeometry relative="1" as="geometry">'
+            '<Array as="points"><mxPoint x="100" y="80"/></Array>'
+            '</mxGeometry></mxCell>'
+            '</root>')
+        self.assertEqual(self.m.edge_route(ids["e"], ids),
+                         [(120, 120), (200, 180), (320, 320)])
+
+    def test_edge_route_root_parent_unchanged(self):
+        ids = self._ids(
+            '<root>'
+            '<mxCell id="n1" vertex="1" parent="1">'
+            '<mxGeometry x="0" y="0" width="40" height="40" as="geometry"/></mxCell>'
+            '<mxCell id="n2" vertex="1" parent="1">'
+            '<mxGeometry x="200" y="0" width="40" height="40" as="geometry"/></mxCell>'
+            '<mxCell id="e" edge="1" parent="1" source="n1" target="n2">'
+            '<mxGeometry relative="1" as="geometry">'
+            '<Array as="points"><mxPoint x="100" y="60"/></Array>'
+            '</mxGeometry></mxCell>'
+            '</root>')
+        self.assertEqual(self.m.edge_route(ids["e"], ids),
+                         [(20, 20), (100, 60), (220, 20)])
 
 
 class TestImportersCli(unittest.TestCase):
