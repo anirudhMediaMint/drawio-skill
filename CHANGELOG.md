@@ -25,6 +25,18 @@ semantic-ish versioning (the `version:` field in `skills/drawio-skill/SKILL.md`)
   Do **not** run `edgeports.py` alongside it — `edgeroute.py` assigns ports
   internally over just the edges it routes. See `references/edge-routing.md`.
 
+  `--reroute` opts into re-routing edges that already carry waypoints. By
+  default they are skipped, which is what protects hand-tuned geometry — but
+  `autolayout.py` waypoints exactly the edges Graphviz bends, so after a
+  generator that default would skip the ones most likely to be crossing
+  something. SKILL.md step 3 passes the flag; drop it on a diagram a human has
+  adjusted.
+
+  `--margin` governs corridor *placement* (lattice lines sit that far outside
+  each shape). The blocking test inflates only slightly, enough to stop a route
+  running flush along a border: inflating it by the full margin swallows the
+  margin-offset corridors themselves and dense diagrams stop routing at all.
+
 ### Fixed
 - **`validate.py` now detects stacked edges.** `segments_cross` returns False
   for collinear segments by design, so two edges drawn on top of each other —
