@@ -226,6 +226,125 @@ class TestRouting(unittest.TestCase):
         for x, y in self._points(xml, "e"):
             self.assertLess(x, 500, "waypoint looks absolute, not parent-relative")
 
+    def test_style_token_not_fused_when_no_trailing_semicolon(self):
+        # An edge that already pins both ports never goes through
+        # edgeports.set_style (which supplies the trailing ';'), so appending
+        # edgeStyle blindly would fuse it onto entryY and destroy both tokens.
+        pinned = "rounded=0;html=1;exitX=1;exitY=0.5;entryX=0;entryY=0.5"
+        src = page(vert("a", 0, 100) + vert("b", 400, 100)
+                   + vert("wall", 200, 60, 40, 120)
+                   + edge("e", "a", "b", style=pinned))
+        xml, _ = self._route(src)
+        root = ET.fromstring(xml)
+        ids = {c.get("id"): c for c in root.iter("mxCell")}
+        style = ids["e"].get("style") or ""
+        self.assertNotIn("entryY=0.5edgeStyle", style)
+        self.assertEqual(self.validate.style_num(style, "entryY"), 0.5,
+                         "entryY must survive intact")
+
+    def test_userobject_wrapped_shapes_resolve(self):
+        # The id lives on the wrapper and the geometry on the inner mxCell.
+        # Without folding them, edges referencing the wrapper never resolve and
+        # every wrapped shape collapses onto the id None -- so a second wrapped
+        # obstacle disappears from the obstacle set. c4.py emits exactly this.
+        src = ('<mxfile><diagram name="P1"><mxGraphModel><root>'
+               '<mxCell id="0"/><mxCell id="1" parent="0"/>'
+               '<UserObject id="a" label="A" link="x"><mxCell vertex="1" parent="1">'
+               '<mxGeometry x="0" y="100" width="80" height="40" as="geometry"/>'
+               '</mxCell></UserObject>'
+               '<UserObject id="b" label="B" link="y"><mxCell vertex="1" parent="1">'
+               '<mxGeometry x="400" y="100" width="80" height="40" as="geometry"/>'
+               '</mxCell></UserObject>'
+               '<UserObject id="w1" label="W1" link="z"><mxCell vertex="1" parent="1">'
+               '<mxGeometry x="200" y="60" width="40" height="120" as="geometry"/>'
+               '</mxCell></UserObject>'
+               + edge("e", "a", "b") +
+               '</root></mxGraphModel></diagram></mxfile>')
+        xml, r = self._route(src)
+        self.assertNotIn("unresolved endpoint", r.stderr)
+        self.assertTrue(self._points(xml, "e"),
+                        "edge between wrapped shapes must route")
+
+    def _assert_no_flush_hug(self, xml, edge_id):
+        """No segment may run flush along an unrelated shape's border.
+
+        Port coordinates sit exactly on shape boundaries, so a lattice line can
+        coincide with some other shape's edge -- and a segment collinear with a
+        border is neither strictly inside it nor a proper crossing, so both of
+        validate's plain tests miss it.
+        """
+        root = ET.fromstring(xml)
+        ids = {c.get("id"): c for c in root.iter("mxCell")}
+        route = self.validate.edge_route(ids[edge_id], ids)
+        self.assertIsNotNone(route)
+        ends = {ids[edge_id].get("source"), ids[edge_id].get("target")}
+        for cid, cell in ids.items():
+            if cell.get("vertex") != "1" or cid in ends:
+                continue
+            box = self.validate.abs_rect(cell, ids)
+            if not box:
+                continue
+            self.assertFalse(
+                self.validate.route_hits_rect(route, self.m.inflate(box)),
+                f"route {route} runs flush along {cid} {box}")
+
+    def test_route_never_runs_flush_along_a_shape(self):
+        # The bystander's left border sits on the same x as node 'a' -- exactly
+        # the coincidence that tempts a route to hug it.
+        src = page(vert("a", 80, 100) + vert("b", 400, 100)
+                   + vert("wall", 200, 60, 40, 120)
+                   + vert("bystander", 80, 380, 80, 40)
+                   + edge("e", "a", "b"))
+        xml, _ = self._route(src)
+        self._assert_no_flush_hug(xml, "e")
+
+    def test_corridors_are_placed_margin_clear(self):
+        # --margin controls corridor *placement*: lattice lines sit that far
+        # outside every shape, so a chosen corridor keeps the clearance.
+        src = page(vert("a", 0, 100) + vert("b", 400, 100)
+                   + vert("wall", 200, 60, 40, 120)
+                   + edge("e", "a", "b"))
+        xml, _ = self._route(src, "--margin", "20")
+        root = ET.fromstring(xml)
+        ids = {c.get("id"): c for c in root.iter("mxCell")}
+        route = self.validate.edge_route(ids["e"], ids)
+        box = self.validate.abs_rect(ids["wall"], ids)
+        grown = (box[0] - 19, box[1] - 19, box[2] + 38, box[3] + 38)
+        self.assertFalse(self.validate.route_hits_rect(route, grown),
+                         f"route {route} comes within the margin of the wall")
+
+    def test_reroute_flag_reroutes_generator_waypoints(self):
+        # autolayout.py waypoints exactly the bent edges, so without --reroute
+        # the pass skips the edges most likely to be crossing something.
+        src = page(vert("a", 0, 100) + vert("b", 400, 100)
+                   + vert("wall", 200, 60, 40, 120)
+                   + edge("e", "a", "b", points=[(200, 100)]))
+        default_xml, r1 = self._route(src)
+        self.assertEqual(self._points(default_xml, "e"), [(200.0, 100.0)],
+                         "default must leave existing waypoints alone")
+        self.assertIn("already routed", r1.stderr)
+        rerouted_xml, _ = self._route(src, "--reroute")
+        self.assertNotEqual(self._points(rerouted_xml, "e"), [(200.0, 100.0)],
+                            "--reroute must replace the crossing waypoint")
+
+    def test_unroutable_edge_keeps_its_original_ports(self):
+        # An edge we could not route must not keep the ports we forced on it:
+        # that is an unmeasured geometry change surviving into an accepted run.
+        # 'boxed' is walled in on all four sides, so it cannot be routed.
+        src = page(vert("a", 0, 500) + vert("b", 400, 500)
+                   + vert("wall", 200, 460, 40, 120)
+                   + vert("boxed", 1000, 1000, 40, 40)
+                   + vert("t", 1000, 1200, 40, 40)
+                   + vert("w1", 960, 960, 200, 20) + vert("w2", 960, 1060, 200, 20)
+                   + vert("w3", 940, 960, 20, 300) + vert("w4", 1140, 960, 20, 300)
+                   + edge("e", "a", "b") + edge("stuck", "boxed", "t"))
+        xml, r = self._route(src)
+        self.assertIn("no route found", r.stderr)
+        root = ET.fromstring(xml)
+        ids = {c.get("id"): c for c in root.iter("mxCell")}
+        self.assertEqual(ids["stuck"].get("style") or "", "",
+                         "unroutable edge must keep its original style")
+
     def test_dry_run_writes_nothing(self):
         d = tempfile.mkdtemp()
         p = os.path.join(d, "in.drawio")

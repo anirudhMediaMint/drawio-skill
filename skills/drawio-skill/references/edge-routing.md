@@ -32,11 +32,18 @@ over just the edges it routes. Running both makes them fight.
 
 ## How it routes
 
-1. **Obstacles** are the **leaf vertices**, inflated by `--margin` (default 10,
-   the placement grid). Containers and swimlanes stay traversable — an edge
-   legitimately crosses a lane, and treating containers as solid would make most
-   cross-functional diagrams unroutable. An edge's own endpoints are not
-   obstacles to itself.
+1. **Obstacles** are the **leaf vertices**. Containers and swimlanes stay
+   traversable — an edge legitimately crosses a lane, and treating containers as
+   solid would make most cross-functional diagrams unroutable. An edge's own
+   endpoints are not obstacles to itself.
+
+   `--margin` (default 10, the placement grid) controls corridor **placement**:
+   lattice lines sit that far outside every shape, so a chosen corridor keeps
+   that clearance. **Blocking** is separate and inflates by only a hair, enough
+   to stop a route running *flush along* a border. That distinction is
+   deliberate — inflating the blocking test by the full margin sounds stricter
+   but swallows the margin-offset corridors themselves, and dense diagrams
+   (the repo's own `demo-erd.drawio`) then stop routing at all.
 
 2. **The lattice** is a Hanan grid: candidate x-coordinates are every obstacle's
    inflated left and right edges plus the port positions; y likewise. It is
@@ -56,6 +63,14 @@ over just the edges it routes. Running both makes them fight.
    where draw.io stores waypoints. Chains are axis-aligned end to end, ports
    included — that is what makes `validate.py`'s straight-segment model match
    what draw.io actually draws.
+
+Waypoints are followed **literally** by draw.io's orthogonal connector, even
+when the first move runs backwards past the shape the edge leaves. Verified
+against draw.io 31.1.8: an edge with `exitX=1` on a shape at `(200,100,80,40)`
+and a first waypoint at `(100,120)` renders
+`(280,120) → (100,120) → (100,320) → (280,320)` — exactly the straight segments
+`validate.py` models, with no stub or hook inserted. The pinned port constrains
+where the line *attaches*, not the direction it leaves in.
 
 A corner-free route still emits its **midpoint**. This looks redundant and is
 not: `validate.edge_route()` returns `None` for an edge with no waypoints, so a
@@ -90,7 +105,10 @@ Consequences worth internalising:
   routing *and* from port assignment.
 - **It will not route every edge.** An edge whose search hits the per-edge cap,
   or whose endpoints cannot be resolved, is left auto-routed and counted by
-  reason in the report. Read the report rather than assuming full coverage.
+  reason in the report. Read the report rather than assuming full coverage. On
+  a large, scattered diagram (~90 shapes) a substantial fraction can hit the cap
+  — the pass still improves what it can and reports the rest.
+- **It will not re-route existing waypoints unless asked.** See `--reroute`.
 
 ## Reading the report
 
@@ -113,10 +131,32 @@ This mirrors `validate.py`'s existing leaf semantics exactly, so the router and
 the linter always agree with each other. Fixing it properly means typed obstacle
 classification in both files.
 
+## `--reroute`, and the autolayout interaction
+
+By default an edge that already carries waypoints is skipped, which is what
+protects hand-tuned geometry.
+
+That default is wrong immediately after a generator. **`autolayout.py` writes
+`<Array as="points">` for every edge Graphviz gives an interior bend** — that
+is, precisely the edges most likely to be crossing something. Left to the
+default, this pass would skip all of them and route only the straight ones.
+
+So: **use `--reroute` when the diagram was just produced by a generator**
+(`autolayout.py`, the importers, `c4.py`), where nothing is hand-tuned and
+everything is fair game. Omit it on a diagram a human has adjusted.
+
+## Performance
+
+Roughly a second on ordinary diagrams; about 6 s on a scattered 90-shape,
+98-edge graph. The cost is in the A* obstacle checks, which are indexed per
+lattice row/column and memoised across the whole page, so it scales with
+lattice size rather than with shapes × expansions.
+
 ## Flags
 
 | Flag | Effect |
 |---|---|
 | `-o PATH` | Write elsewhere (default: edit in place) |
 | `--dry-run` | Report what would change, write nothing |
-| `--margin N` | Clearance around each shape (default 10). Raise it when routes hug shapes too closely; lower it on dense diagrams where routes cannot find a corridor |
+| `--reroute` | Also route edges that already carry waypoints — use right after a generator (see above) |
+| `--margin N` | Corridor placement clearance (default 10). Raise it for more breathing room; lower it on dense diagrams where routes cannot find a corridor |
