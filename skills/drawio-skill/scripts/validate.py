@@ -116,6 +116,27 @@ def abs_rect(cell, by_id):
     return (x, y, w, h)
 
 
+def parent_offset(cell, by_id):
+    """Accumulated (dx, dy) translation of a cell's parent chain.
+
+    draw.io stores an edge's waypoints in its PARENT's coordinate system, so a
+    waypoint on an edge parented to a swimlane is relative to the lane origin.
+    Walks the same chain ``abs_rect`` walks, so the two agree.
+    """
+    dx = dy = 0.0
+    parent, seen = cell.get("parent"), set()
+    while parent and parent in by_id and parent not in seen:
+        seen.add(parent)
+        p = by_id[parent]
+        if p.get("vertex") == "1":
+            pr = rect(p)
+            if pr and not any(v != v for v in pr):
+                dx += pr[0]
+                dy += pr[1]
+        parent = p.get("parent")
+    return (dx, dy)
+
+
 def endpoint(edge, end, by_id):
     """Absolute (x, y) where ``edge`` meets its source/target vertex.
 
@@ -167,6 +188,10 @@ def edge_route(edge, by_id):
     s, t = endpoint(edge, "source", by_id), endpoint(edge, "target", by_id)
     if s is None or t is None:
         return None
+    # Endpoints are absolute; waypoints are stored parent-relative. Lift the
+    # waypoints into absolute space so the polyline is in one coordinate system.
+    ox, oy = parent_offset(edge, by_id)
+    waypoints = [(px + ox, py + oy) for px, py in waypoints]
     return [s] + waypoints + [t]
 
 

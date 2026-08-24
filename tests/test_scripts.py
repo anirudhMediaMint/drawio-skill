@@ -492,6 +492,44 @@ class TestValidateGeometry(unittest.TestCase):
         self.assertNotIn("overlap", r.stdout)
         self.assertEqual(r.returncode, 0)
 
+    # --- waypoint parent-offset resolution ---
+
+    def test_edge_route_resolves_parent_offset(self):
+        # draw.io stores waypoints in the PARENT's coordinate system. An edge
+        # parented to a lane at (100,100) with waypoint (100,80) is really at
+        # absolute (200,180); mixing it with absolute endpoints evaluates a
+        # displaced path.
+        ids = self._ids(
+            '<root>'
+            '<mxCell id="lane" vertex="1" parent="1">'
+            '<mxGeometry x="100" y="100" width="400" height="300" as="geometry"/></mxCell>'
+            '<mxCell id="n1" vertex="1" parent="lane">'
+            '<mxGeometry x="0" y="0" width="40" height="40" as="geometry"/></mxCell>'
+            '<mxCell id="n2" vertex="1" parent="lane">'
+            '<mxGeometry x="200" y="200" width="40" height="40" as="geometry"/></mxCell>'
+            '<mxCell id="e" edge="1" parent="lane" source="n1" target="n2">'
+            '<mxGeometry relative="1" as="geometry">'
+            '<Array as="points"><mxPoint x="100" y="80"/></Array>'
+            '</mxGeometry></mxCell>'
+            '</root>')
+        self.assertEqual(self.m.edge_route(ids["e"], ids),
+                         [(120, 120), (200, 180), (320, 320)])
+
+    def test_edge_route_root_parent_unchanged(self):
+        ids = self._ids(
+            '<root>'
+            '<mxCell id="n1" vertex="1" parent="1">'
+            '<mxGeometry x="0" y="0" width="40" height="40" as="geometry"/></mxCell>'
+            '<mxCell id="n2" vertex="1" parent="1">'
+            '<mxGeometry x="200" y="0" width="40" height="40" as="geometry"/></mxCell>'
+            '<mxCell id="e" edge="1" parent="1" source="n1" target="n2">'
+            '<mxGeometry relative="1" as="geometry">'
+            '<Array as="points"><mxPoint x="100" y="60"/></Array>'
+            '</mxGeometry></mxCell>'
+            '</root>')
+        self.assertEqual(self.m.edge_route(ids["e"], ids),
+                         [(20, 20), (100, 60), (220, 20)])
+
 
 class TestImportersCli(unittest.TestCase):
     @staticmethod
